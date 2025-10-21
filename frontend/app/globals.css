@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body { height: 100%; }
+body { @apply bg-background text-white; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+
+.btn-primary { @apply bg-accent/20 border border-accent/40 text-accent rounded-md px-4 py-2 hover:bg-accent/30 transition; }
+.card { @apply bg-card/80 border border-white/5 rounded-xl p-4 shadow-lg; }
+.input { @apply bg-card/70 border border-white/10 rounded-md px-3 py-2 outline-none focus:border-accent/60; }
+
+
+
+
+
+
+
+
