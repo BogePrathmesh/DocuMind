@@ -40,6 +40,9 @@ export default function DashboardPage() {
 	const [errorMsg, setErrorMsg] = useState('');
 	const [dragOver, setDragOver] = useState(false);
 	const [clearingHistory, setClearingHistory] = useState(false);
+	const [showUrlUpload, setShowUrlUpload] = useState(false);
+	const [urlInput, setUrlInput] = useState('');
+	const [uploadingFromUrl, setUploadingFromUrl] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement|null>(null);
 
 	function handleUnauthorized() {
@@ -94,6 +97,52 @@ export default function DashboardPage() {
 		}
 	}
 
+	async function handleUrlUpload() {
+		if (!urlInput.trim()) {
+			setErrorMsg('Please enter a valid URL');
+			return;
+		}
+
+		setUploadingFromUrl(true);
+		setErrorMsg('');
+		setUploadSuccess('');
+
+		try {
+			const res = await fetch(`${API_BASE}/files/upload-url`, {
+				method: 'POST',
+				headers: apiHeaders(),
+				body: JSON.stringify({
+					url: urlInput.trim(),
+					workspaceId: wsId
+				})
+			});
+
+			if (res.status === 401) {
+				handleUnauthorized();
+				return;
+			}
+
+			const data = await res.json();
+			if (!res.ok) {
+				setErrorMsg(data.error || 'Failed to upload file from URL');
+				return;
+			}
+
+			setUploadSuccess(`✅ File "${data.name}" uploaded successfully from URL! Redirecting to document viewer...`);
+			setUrlInput('');
+			loadFiles();
+			
+			setTimeout(() => {
+				setShowUrlUpload(false);
+				router.push(`/document/${data.id}`);
+			}, 1500);
+		} catch (error: any) {
+			setErrorMsg(`Failed to upload from URL: ${error.message}`);
+		} finally {
+			setUploadingFromUrl(false);
+		}
+	}
+
 	async function onUpload(files: FileList | null) {
 		const f = files?.[0];
 		if (!f) return;
@@ -144,7 +193,7 @@ export default function DashboardPage() {
 				
 				setUploading(false);
 				setUploadProgress(0);
-				e.currentTarget.value = '';
+				if (fileInputRef.current) fileInputRef.current.value = '';
 			});
 			
 			// Handle errors
@@ -392,7 +441,7 @@ export default function DashboardPage() {
 								type="file" 
 								className="hidden" 
 								onChange={(e) => onUpload(e.target.files)} 
-								accept=".pdf,.docx,.txt" 
+								accept=".pdf,.docx,.txt,.jpg,.jpeg,.png,.gif,.bmp,.webp" 
 								disabled={uploading}
 							/>
 						</div>
@@ -414,7 +463,11 @@ export default function DashboardPage() {
 					{/* Alternative Upload Methods */}
 					<div className="mt-8 max-w-4xl mx-auto">
 						<div className="flex flex-wrap gap-4 justify-center">
-							<button className="flex items-center gap-2 px-4 py-2 bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors">
+							<button 
+								onClick={() => setShowUrlUpload(true)}
+								disabled={uploading || uploadingFromUrl}
+								className="flex items-center gap-2 px-4 py-2 bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							>
 								<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9v-9m0-9v9" />
 								</svg>
@@ -432,7 +485,7 @@ export default function DashboardPage() {
 					{/* Supported File Types */}
 					<div className="mt-8 max-w-4xl mx-auto">
 						<div className="flex flex-wrap gap-2 justify-center">
-							{['pdf', 'doc', 'docx', 'markdown', 'epub', 'txt', 'website', 'OCR'].map((type) => (
+							{['pdf', 'doc', 'docx', 'txt', 'jpg', 'png', 'OCR'].map((type) => (
 								<span key={type} className="px-3 py-1 bg-gray-800 text-gray-300 rounded-full text-sm">
 									{type}
 								</span>
@@ -441,6 +494,86 @@ export default function DashboardPage() {
 					</div>
 				</div>
 			</div>
+
+			{/* URL Upload Modal */}
+			{showUrlUpload && (
+				<div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+					<div className="bg-gray-900 rounded-lg p-6 max-w-lg w-full mx-4 border border-gray-700">
+						<div className="flex items-center justify-between mb-4">
+							<h2 className="text-xl font-bold text-white">Upload File from URL</h2>
+							<button 
+								onClick={() => {
+									setShowUrlUpload(false);
+									setUrlInput('');
+									setErrorMsg('');
+								}}
+								disabled={uploadingFromUrl}
+								className="text-gray-400 hover:text-white disabled:opacity-50"
+							>
+								<svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+								</svg>
+							</button>
+						</div>
+						
+						<div className="mb-4">
+							<label className="block text-sm text-gray-300 mb-2">File URL</label>
+							<input 
+								type="url"
+								value={urlInput}
+								onChange={(e) => setUrlInput(e.target.value)}
+								placeholder="https://example.com/document.pdf"
+								disabled={uploadingFromUrl}
+								className="w-full px-4 py-2 bg-gray-800 border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+								onKeyDown={(e) => {
+									if (e.key === 'Enter' && !uploadingFromUrl && urlInput.trim()) {
+										handleUrlUpload();
+									}
+								}}
+							/>
+							<p className="text-xs text-gray-400 mt-2">
+								Supported formats: PDF, DOCX, TXT, JPG, PNG, GIF, BMP, WEBP
+							</p>
+						</div>
+
+						{errorMsg && (
+							<div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+								<p className="text-red-400 text-sm">{errorMsg}</p>
+							</div>
+						)}
+
+						<div className="flex gap-3">
+							<button
+								onClick={handleUrlUpload}
+								disabled={!urlInput.trim() || uploadingFromUrl}
+								className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							>
+								{uploadingFromUrl ? (
+									<div className="flex items-center justify-center gap-2">
+										<svg className="w-4 h-4 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+											<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+										</svg>
+										Uploading...
+									</div>
+								) : (
+									'Upload'
+								)}
+							</button>
+							<button
+								onClick={() => {
+									setShowUrlUpload(false);
+									setUrlInput('');
+									setErrorMsg('');
+								}}
+								disabled={uploadingFromUrl}
+								className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors disabled:opacity-50"
+							>
+								Cancel
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

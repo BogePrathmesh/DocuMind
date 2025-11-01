@@ -109,10 +109,10 @@ const PROVIDER = resolveProvider();
 
 function getLanguageInstructions(language) {
 	const instructions = {
-		'english': 'Please respond in English. If the user asks in another language, translate their question to English, answer it, and then provide the answer in their original language as well.',
-		'hindi': 'Please respond in Hindi (हिंदी). If the user asks in English or Marathi, understand their question and provide a comprehensive answer in Hindi.',
-		'marathi': 'Please respond in Marathi (मराठी). If the user asks in English or Hindi, understand their question and provide a comprehensive answer in Marathi.',
-		'auto': 'Detect the language of the user\'s question and respond in the same language. Support English, Hindi (हिंदी), and Marathi (मराठी).'
+		'english': 'Please respond in English. Be clear and concise in your responses.',
+		'hindi': 'कृपया हिंदी (Hindi) में उत्तर दें। आपकी प्रतिक्रिया हिंदी में होनी चाहिए और विस्तृत होनी चाहिए। यदि उपयोगकर्ता अंग्रेजी या मराठी में प्रश्न पूछता है, तो प्रश्न को समझें और हिंदी में उत्तर दें।',
+		'marathi': 'कृपया मराठी (Marathi) मध्ये उत्तर द्या। आपली प्रतिक्रिया मराठीत असावी आणि तपशीलवार असावी। जर वापरकर्ता इंग्रजी किंवा हिंदीमध्ये प्रश्न विचारतो, तर प्रश्न समजून घ्या आणि मराठीत उत्तर द्या।',
+		'auto': 'Detect the language of the user\'s question automatically and respond in the same language. Support English, Hindi (हिंदी), and Marathi (मराठी). If the user types in Hindi, respond in Hindi. If they type in Marathi, respond in Marathi. If they type in English, respond in English.'
 	};
 	return instructions[language.toLowerCase()] || instructions['english'];
 }
@@ -212,13 +212,16 @@ export async function generateAnswer(systemPrompt, messages, language = 'english
 
 	try {
 		const client = getOpenAI();
+		const languageInstructions = getLanguageInstructions(language);
+		
 		if (!client) {
 			const genai = getGemini();
 			if (genai) {
 				const modelName = await resolveGeminiTextModel();
 				const model = genai.getGenerativeModel({ model: modelName });
 				const userMsg = messages.map(m => `${m.role}: ${m.content}`).join('\n');
-				const prompt = `${systemPrompt}\n\n${userMsg}`;
+				const enhancedSystemPrompt = `${systemPrompt}\n\n${languageInstructions}`;
+				const prompt = `${enhancedSystemPrompt}\n\n${userMsg}`;
 				try {
 					const resp = await model.generateContent(prompt);
 					const out = await resp.response;
@@ -230,9 +233,12 @@ export async function generateAnswer(systemPrompt, messages, language = 'english
 			}
 			throw new Error('OPENAI_API_KEY is not set');
 		}
+		// Add language-specific instructions for OpenAI
+		const enhancedSystemPrompt = `${systemPrompt}\n\n${languageInstructions}`;
+		
 		const res = await client.chat.completions.create({
 			model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-			messages: [{ role: 'system', content: systemPrompt }, ...messages],
+			messages: [{ role: 'system', content: enhancedSystemPrompt }, ...messages],
 			temperature: 0.3
 		});
 		return res.choices[0].message.content;
@@ -242,8 +248,10 @@ export async function generateAnswer(systemPrompt, messages, language = 'english
 			if (genai) {
 				const modelName = await resolveGeminiTextModel();
 				const model = genai.getGenerativeModel({ model: modelName });
+				const languageInstructions = getLanguageInstructions(language);
 				const userMsg = messages.map(m => `${m.role}: ${m.content}`).join('\n');
-				const prompt = `${systemPrompt}\n\n${userMsg}`;
+				const enhancedSystemPrompt = `${systemPrompt}\n\n${languageInstructions}`;
+				const prompt = `${enhancedSystemPrompt}\n\n${userMsg}`;
 				const resp = await model.generateContent(prompt);
 				const out = await resp.response;
 				return out.text();
