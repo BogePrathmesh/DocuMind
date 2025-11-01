@@ -43,7 +43,12 @@ export default function DashboardPage() {
 	const [showUrlUpload, setShowUrlUpload] = useState(false);
 	const [urlInput, setUrlInput] = useState('');
 	const [uploadingFromUrl, setUploadingFromUrl] = useState(false);
+	const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
 	const fileInputRef = useRef<HTMLInputElement|null>(null);
+	const collectionInputRef = useRef<HTMLInputElement|null>(null);
+	const [uploadingCollection, setUploadingCollection] = useState(false);
+	const [collectionFiles, setCollectionFiles] = useState<string[]>([]); // Array of uploaded file IDs
+	const [collectionProgress, setCollectionProgress] = useState<{ [key: string]: number }>({});
 
 	function handleUnauthorized() {
 		localStorage.removeItem('documind_token');
@@ -143,6 +148,45 @@ export default function DashboardPage() {
 		}
 	}
 
+	async function deleteFile(fileId: string, fileName: string, e: React.MouseEvent) {
+		e.stopPropagation(); // Prevent triggering the onClick to view the file
+		
+		if (!confirm(`Are you sure you want to delete "${fileName}"? This action cannot be undone.`)) {
+			return;
+		}
+
+		setDeletingFileId(fileId);
+		setErrorMsg('');
+		setUploadSuccess('');
+
+		try {
+			const res = await fetch(`${API_BASE}/files/${fileId}`, {
+				method: 'DELETE',
+				headers: apiHeaders()
+			});
+
+			if (res.status === 401) {
+				handleUnauthorized();
+				return;
+			}
+
+			const data = await res.json();
+			if (!res.ok) {
+				setErrorMsg(data.error || 'Failed to delete file');
+				return;
+			}
+
+			setUploadSuccess(`✅ File "${fileName}" deleted successfully!`);
+			loadFiles(); // Refresh the file list
+			
+			setTimeout(() => setUploadSuccess(''), 3000);
+		} catch (error: any) {
+			setErrorMsg(`Failed to delete file: ${error.message}`);
+		} finally {
+			setDeletingFileId(null);
+		}
+	}
+
 	async function onUpload(files: FileList | null) {
 		const f = files?.[0];
 		if (!f) return;
@@ -225,6 +269,105 @@ export default function DashboardPage() {
 		}
 	}
 
+	// Handle multiple file upload for collection
+	async function onCollectionUpload(files: FileList | null) {
+		if (!files || files.length === 0) return;
+		
+		setUploadingCollection(true);
+		setCollectionFiles([]);
+		setCollectionProgress({});
+		setUploadSuccess('');
+		setErrorMsg('');
+		
+		const fileArray = Array.from(files);
+		const uploadedFileIds: string[] = [];
+		let successCount = 0;
+		let failCount = 0;
+		
+		// Upload files sequentially to avoid overwhelming the server
+		for (let i = 0; i < fileArray.length; i++) {
+			const file = fileArray[i];
+			setCollectionProgress(prev => ({ ...prev, [file.name]: 0 }));
+			
+			try {
+				const form = new FormData();
+				form.append('file', file);
+				if (wsId) form.append('workspaceId', wsId);
+				
+				const xhr = new XMLHttpRequest();
+				
+				// Track upload progress per file
+				xhr.upload.addEventListener('progress', (event) => {
+					if (event.lengthComputable) {
+						const percentComplete = Math.round((event.loaded / event.total) * 100);
+						setCollectionProgress(prev => ({ ...prev, [file.name]: percentComplete }));
+					}
+				});
+				
+				await new Promise<void>((resolve, reject) => {
+					xhr.addEventListener('load', () => {
+						if (xhr.status === 401) {
+							handleUnauthorized();
+							reject(new Error('Unauthorized'));
+							return;
+						}
+						
+						try {
+							const data = JSON.parse(xhr.responseText);
+							if (xhr.status >= 200 && xhr.status < 300) {
+								uploadedFileIds.push(data.id);
+								successCount++;
+								setCollectionProgress(prev => ({ ...prev, [file.name]: 100 }));
+								resolve();
+							} else {
+								failCount++;
+								setCollectionProgress(prev => ({ ...prev, [file.name]: -1 })); // -1 indicates error
+								reject(new Error(data.error || 'Upload failed'));
+							}
+						} catch (parseError) {
+							failCount++;
+							setCollectionProgress(prev => ({ ...prev, [file.name]: -1 }));
+							reject(new Error('Invalid response from server'));
+						}
+					});
+					
+					xhr.addEventListener('error', () => {
+						failCount++;
+						setCollectionProgress(prev => ({ ...prev, [file.name]: -1 }));
+						reject(new Error('Network error'));
+					});
+					
+					xhr.open('POST', `${API_BASE}/files/upload`);
+					xhr.setRequestHeader('Authorization', apiHeaders().Authorization || '');
+					xhr.send(form);
+				});
+			} catch (err: any) {
+				console.error(`Failed to upload ${file.name}:`, err.message);
+				failCount++;
+				// Continue with next file even if one fails
+			}
+		}
+		
+		// Update UI and redirect
+		setUploadingCollection(false);
+		loadFiles(); // Refresh file list
+		
+		if (uploadedFileIds.length > 0) {
+			setCollectionFiles(uploadedFileIds);
+			setUploadSuccess(`✅ ${successCount} file(s) uploaded successfully! ${failCount > 0 ? `${failCount} failed. ` : ''}Opening collection chat...`);
+			
+			// Redirect to collection chat page with file IDs
+			setTimeout(() => {
+				const fileIdsParam = uploadedFileIds.join(',');
+				router.push(`/collection?files=${fileIdsParam}`);
+			}, 1500);
+		} else {
+			setErrorMsg(`Failed to upload any files. ${failCount} file(s) failed.`);
+		}
+		
+		if (collectionInputRef.current) collectionInputRef.current.value = '';
+	}
+
 	function handleDragOver(e: React.DragEvent) {
 		e.preventDefault();
 		setDragOver(true);
@@ -243,12 +386,22 @@ export default function DashboardPage() {
 		}
 	}
 
+	function handleCollectionDrop(e: React.DragEvent) {
+		e.preventDefault();
+		if (!uploadingCollection) {
+			const files = e.dataTransfer.files;
+			if (files.length > 0) {
+				onCollectionUpload(files);
+			}
+		}
+	}
+
 	const filteredChats = chats.filter((c:any)=> c.title?.toLowerCase().includes(chatSearch.toLowerCase()));
 
 	return (
-		<div className="min-h-screen bg-black flex">
+		<div className="min-h-screen bg-background dark:bg-background-dark flex transition-colors duration-300">
 			{/* Left Sidebar - Chat History */}
-			<div className="w-80 bg-gray-900 border-r border-gray-700 flex flex-col">
+			<div className="w-80 bg-card dark:bg-card-dark border-r border-beige-200 dark:border-gray-700 flex flex-col transition-colors duration-300">
 				{/* Header */}
 				<div className="p-4 border-b border-gray-700">
 					<div className="flex items-center gap-3 mb-4">
@@ -257,13 +410,13 @@ export default function DashboardPage() {
 								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
 							</svg>
 						</div>
-						<span className="text-xl font-bold text-white">DocuMind</span>
+						<span className="text-xl font-bold text-accent dark:text-accent-dark">DocuMind</span>
 					</div>
 					
 					{/* Search */}
 					<div className="relative">
 						<input 
-							className="w-full px-4 py-2 bg-gray-800 border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" 
+							className="w-full px-4 py-2 bg-card dark:bg-card-dark border border-beige-200 dark:border-gray-600 rounded-lg text-accent dark:text-accent-dark placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" 
 							placeholder="Search file name..." 
 							value={chatSearch}
 							onChange={e => setChatSearch(e.target.value)}
@@ -308,9 +461,9 @@ export default function DashboardPage() {
 									<svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
 									</svg>
-									<span className="text-sm text-gray-300 truncate">{chat.title}</span>
+									<span className="text-sm text-accent dark:text-accent-dark truncate">{chat.title}</span>
 								</div>
-								<div className="text-xs text-gray-500">
+								<div className="text-xs text-muted dark:text-muted-dark">
 									{new Date(chat.createdAt).toLocaleDateString()}
 								</div>
 							</div>
@@ -319,21 +472,42 @@ export default function DashboardPage() {
 						{/* Uploaded Files */}
 						{files.length > 0 && (
 							<div className="mt-6">
-								<h3 className="text-sm font-medium text-gray-400 mb-3">Uploaded Files</h3>
+								<h3 className="text-sm font-medium text-muted dark:text-muted-dark mb-3">Uploaded Files</h3>
 								<div className="space-y-2">
 									{files.map((file: any) => (
 										<div 
 											key={file.id} 
-											className="p-3 bg-gray-800 rounded-lg hover:bg-gray-700 transition-colors cursor-pointer"
-											onClick={() => router.push(`/document/${file.id}`)}
+											className="p-3 bg-card dark:bg-card-dark rounded-lg hover:bg-beige-100 dark:hover:bg-gray-700 transition-colors group relative border border-beige-200 dark:border-gray-700"
 										>
-											<div className="flex items-center gap-2 mb-1">
+											<div 
+												className="flex items-center gap-2 mb-1 cursor-pointer"
+												onClick={() => router.push(`/document/${file.id}`)}
+											>
 												<svg className="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 													<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
 												</svg>
-												<span className="text-sm text-gray-300 truncate">{file.name}</span>
+												<span className="text-sm text-accent dark:text-accent-dark truncate flex-1">{file.name}</span>
+												<button
+													onClick={(e) => deleteFile(file.id, file.name, e)}
+													disabled={deletingFileId === file.id}
+													className="opacity-0 group-hover:opacity-100 p-1 hover:bg-red-600/20 rounded transition-all disabled:opacity-50"
+													title="Delete file"
+												>
+													{deletingFileId === file.id ? (
+														<svg className="w-4 h-4 text-red-400 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+															<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+														</svg>
+													) : (
+														<svg className="w-4 h-4 text-red-400 hover:text-red-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+															<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+														</svg>
+													)}
+												</button>
 											</div>
-											<div className="text-xs text-gray-500">
+											<div 
+												className="text-xs text-muted dark:text-muted-dark cursor-pointer"
+												onClick={() => router.push(`/document/${file.id}`)}
+											>
 												{new Date(file.createdAt).toLocaleDateString()}
 											</div>
 										</div>
@@ -344,23 +518,14 @@ export default function DashboardPage() {
 					</div>
 				</div>
 
-				{/* Bottom Sign In Prompt */}
-				<div className="p-4 border-t border-gray-700">
-					<button 
-						onClick={() => router.push('/login')}
-						className="w-full py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-					>
-						Sign in to save the chat about your uploads
-					</button>
-				</div>
 			</div>
 
 			{/* Main Content Area */}
 			<div className="flex-1 flex flex-col">
 				{/* Header */}
 				<div className="p-6 border-b border-gray-700">
-					<h1 className="text-2xl font-bold text-white">Upload & Chat with Documents</h1>
-					<p className="text-gray-400 mt-1">Upload your documents and start chatting with AI</p>
+					<h1 className="text-2xl font-bold text-accent dark:text-accent-dark">Upload & Chat with Documents</h1>
+					<p className="text-muted dark:text-muted-dark mt-1">Upload your documents and start chatting with AI</p>
 				</div>
 
 				{/* Main Content */}
@@ -387,7 +552,7 @@ export default function DashboardPage() {
 					)}
 					{errorMsg && (
 						<div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg">
-							<p className="text-red-400">{errorMsg}</p>
+							<div className="text-red-400 whitespace-pre-line text-sm">{errorMsg}</div>
 						</div>
 					)}
 
@@ -447,16 +612,74 @@ export default function DashboardPage() {
 						</div>
 
 						{/* Collection Upload */}
-						<div className="border-2 border-dashed border-gray-600 rounded-2xl p-8 text-center hover:border-green-500 transition-colors cursor-pointer">
-							<div className="w-16 h-16 bg-gray-800 rounded-lg flex items-center justify-center mx-auto mb-4">
-								<svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2H5a2 2 0 00-2-2z" />
-									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5a2 2 0 012-2h4a2 2 0 012 2v2H8V5z" />
-								</svg>
-							</div>
-							<h3 className="text-lg font-semibold text-white mb-2">New Collection</h3>
-							<p className="text-gray-400 mb-4">Drag and drop folder as collection</p>
-							<p className="text-sm text-gray-500">Chat with multiple docs in one go</p>
+						<div 
+							className={`border-2 border-dashed rounded-2xl p-8 text-center transition-colors cursor-pointer ${
+								uploadingCollection
+									? 'border-green-500 bg-green-500/5'
+									: 'border-gray-600 hover:border-green-500'
+							}`}
+							onClick={() => !uploadingCollection && collectionInputRef.current?.click()}
+							onDragOver={(e) => {
+								e.preventDefault();
+								if (!uploadingCollection) e.currentTarget.classList.add('border-green-500');
+							}}
+							onDragLeave={(e) => {
+								e.preventDefault();
+								if (!uploadingCollection) e.currentTarget.classList.remove('border-green-500');
+							}}
+							onDrop={handleCollectionDrop}
+						>
+							{uploadingCollection ? (
+								<>
+									<div className="w-16 h-16 bg-green-600 rounded-lg flex items-center justify-center mx-auto mb-4">
+										<svg className="w-8 h-8 text-white animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+											<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+										</svg>
+									</div>
+									<h3 className="text-lg font-semibold text-white mb-2">Uploading Collection...</h3>
+									<div className="space-y-2 mb-4 max-h-32 overflow-y-auto">
+										{Object.entries(collectionProgress).map(([fileName, progress]) => (
+											<div key={fileName} className="text-left">
+												<div className="flex items-center justify-between mb-1">
+													<span className="text-xs text-gray-300 truncate max-w-[200px]">{fileName}</span>
+													<span className="text-xs text-gray-400">
+														{progress === -1 ? '❌' : progress === 100 ? '✅' : `${progress}%`}
+													</span>
+												</div>
+												{progress > 0 && progress < 100 && (
+													<div className="w-full bg-gray-700 rounded-full h-1">
+														<div 
+															className="bg-green-500 h-1 rounded-full transition-all duration-300"
+															style={{ width: `${progress}%` }}
+														></div>
+													</div>
+												)}
+											</div>
+										))}
+									</div>
+								</>
+							) : (
+								<>
+									<div className="w-16 h-16 bg-gray-800 rounded-lg flex items-center justify-center mx-auto mb-4">
+										<svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+											<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2H5a2 2 0 00-2-2z" />
+											<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5a2 2 0 012-2h4a2 2 0 012 2v2H8V5z" />
+										</svg>
+									</div>
+									<h3 className="text-lg font-semibold text-white mb-2">New Collection</h3>
+									<p className="text-gray-400 mb-2">Click or drag multiple files</p>
+									<p className="text-sm text-gray-500">Chat with multiple docs in one go</p>
+								</>
+							)}
+							<input 
+								ref={collectionInputRef}
+								type="file" 
+								className="hidden" 
+								multiple
+								onChange={(e) => onCollectionUpload(e.target.files)} 
+								accept=".pdf,.docx,.txt,.jpg,.jpeg,.png,.gif,.bmp,.webp"
+								disabled={uploadingCollection}
+							/>
 						</div>
 					</div>
 

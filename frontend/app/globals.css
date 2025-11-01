@@ -1,14 +1,36 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; }
-html, body { height: 100%; }
-body { @apply bg-background text-white; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+:root { 
+	color-scheme: light;
+}
 
-.btn-primary { @apply bg-accent/20 border border-accent/40 text-accent rounded-md px-4 py-2 hover:bg-accent/30 transition; }
-.card { @apply bg-card/80 border border-white/5 rounded-xl p-4 shadow-lg; }
-.input { @apply bg-card/70 border border-white/10 rounded-md px-3 py-2 outline-none focus:border-accent/60; }
+html, body { 
+	height: 100%; 
+}
+
+body { 
+	@apply bg-background text-accent; 
+	font-family: 'Inter', system-ui, -apple-system, sans-serif;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+.btn-primary { 
+	@apply bg-accent text-white rounded-lg px-6 py-3 font-semibold hover:bg-opacity-90 transition-all duration-300 transform hover:scale-105; 
+}
+
+.card { 
+	@apply bg-card border border-beige-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-shadow duration-300; 
+}
+
+.input { 
+	@apply bg-card border border-beige-200 rounded-lg px-4 py-2 outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all; 
+}
+
 
 
 
